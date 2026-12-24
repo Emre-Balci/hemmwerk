@@ -5,14 +5,25 @@
 
 [code]                                    # product: the project must set it
 exempt = []                               # folders with foreign code that ships: only its code generation is checked
+                                          # Generated files start with build/: build/include, for example
 
 [planted]                                 # source: the project must set it
 
-[builds]                                  # names in CMakePresets.json, normally from cmake/presets.json
+[builds]                                  # names in cmake/presets.json, or in CMakePresets.json of the project
 product = "gate-gcc-release"              # the product, exactly as it ships
 analysis = "gate-clang-release"           # the same code built by Clang, for the analyses that only Clang has
 tests = ["gate-gcc-release", "gate-clang-release", "gate-asan", "gate-tsan", "gate-msan", "gate-rtsan"]
 fuzz = "gate-fuzz"
+
+[builds.variables]                        # CMake variables for all of them, such as MY_OPTION = "ON"
+
+# A test file for which a sanitizer gives a false alarm. Not possible for code that ships. Every run shows the reason.
+#   [[sanitizer.ignore]]
+#   sanitizer = "memory"                  # address, memory, thread, undefined, or one check such as float-divide-by-zero
+#   file = "tests/test_model.cpp"
+#   reason = "std::map in a library that is built without MemorySanitizer"
+[sanitizer]
+ignore = []
 
 [realtime]                                # entry_points, files: the project must set them
 except = []                               # files among them that run only at start-up

@@ -39,9 +39,7 @@ You need Ubuntu 26.04 (WSL is fine) and a CMake project.
    bash hemmwerk/checks/install_tools.sh
    ```
 
-   `cp -n` keeps files that you already have. Add `/build/` to your `.gitignore`. If you have a `CMakePresets.json`, add
-   `"include": ["hemmwerk/cmake/presets.json"]` to it; it needs `"version": 6` or higher. All shared presets start with
-   `gate-`, so they do not collide with yours.
+   `cp -n` keeps files that you already have. Add `/build/` to your `.gitignore`.
 2. In the workflows, replace `COMMIT` by the complete commit that
    `git -C hemmwerk rev-parse HEAD` prints. In `.github/CODEOWNERS`, enter your owners.
 3. In the `CMakeLists.txt` at the top, include the flags, link them, and say what ships:
@@ -60,7 +58,11 @@ You need Ubuntu 26.04 (WSL is fine) and a CMake project.
    ```
 
    Leave `CMAKE_BUILD_TYPE` empty: it would add flags that nobody has frozen. Fuzz targets belong in
-   `if(RT_BUILD_FUZZERS)`.
+   `if(RT_BUILD_FUZZERS)`. If the project also builds in other ways, put these lines behind an option of its own and
+   switch it on in `gate/gate.toml`: `[builds.variables]` with `MY_OPTION = "ON"`.
+
+   A project that ships only a library needs no program: let `product` depend on the library, and switch `stack` off if it
+   starts no thread.
 4. Fill in `gate/gate.toml`. A check for which you have nothing yet goes into `[off]` with a reason, and every run shows
    it. Only `config`, `fuzz`, `mutation`, `realtime`, `simulation` and `stack` can be switched off.
 5. If the old code has findings, copy `hemmwerk/defaults/frozen_build.txt` to `gate/`, remove `-Werror` from it and run
@@ -89,6 +91,16 @@ In WSL, keep the build files on the Linux disk. That is much faster: `GATE_BUILD
 | `gate/.clang-tidy` | Replaces `defaults/.clang-tidy`. Other `.clang-tidy` files in the project have no effect on the gate |
 | `gate/baseline.txt` | Old findings that may stay |
 | `gate/accepted_mutants.toml` | Planted faults that change nothing, each with a reason |
+
+The gate configures its builds itself, so the project needs no `CMakePresets.json`. To use the same builds by hand, add
+`"include": ["hemmwerk/cmake/presets.json"]` to yours. That needs `"version": 4` and CMake 3.23, for everybody who uses the
+presets of the project.
+
+Generated files start with `build/` in the settings, wherever the build folder is. Put their folder, such as
+`build/include`, into `[code] product` or, if nobody should repair their findings, into `exempt`.
+
+If a sanitizer gives a false alarm in a test, `[[sanitizer.ignore]]` excuses that one file, with a reason that every run
+shows. Code that ships stays checked, also the project's headers that the file includes.
 
 The shared violations go to the end of the file `[planted] source`. Choose a source file of the product that also belongs
 to `[realtime] files`.
@@ -143,8 +155,8 @@ every planted violation there. To add a check, write `checks/check_<name>.py`, c
   fuzzing and unit tests still run on a PC.
 - There is no MISRA checker. clang-tidy covers only a part of MISRA C++:2023, and every run says so until you set
   `[misra] command`.
-- MemorySanitizer reports false errors in tests that use `std::map`, `std::set` or `std::list`. Give such a test the CTest
-  label `no-gate-msan`.
+- MemorySanitizer reports false errors in tests that use `std::map`, `std::set` or `std::list`. Name such a file in
+  `[[sanitizer.ignore]]`, or give the whole test the CTest label `no-gate-msan`.
 - `check_mutation.py` changes the source text. That is enough for a small code base; for a large one, use a tool such as
   Mull.
 - Nothing here measures execution time. Worst-case timing needs your target hardware.

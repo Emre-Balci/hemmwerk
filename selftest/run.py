@@ -2,6 +2,7 @@
 
   run.py              all parts
   run.py minimal      the smallest project, with the files of templates/: every check, and the planted violations
+  run.py library      a project that ships only a library, with a generated header, and a false alarm of a sanitizer
   run.py submodule    what is special about a submodule: settings, versions, changes of the gate (seconds)
   run.py merge        every check of a merge, on the complete project
   run.py nightly      the simulation, and every planted violation
@@ -14,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 from typing import NoReturn
 
@@ -73,18 +75,85 @@ def script(name: str, *arguments: str, **environment: str) -> subprocess.Complet
                           stderr=subprocess.STDOUT)
 
 
-def test_submodule(version: str) -> list[str]:
-    """What happens when settings are wrong or the gate changes. Every case names the text that it must print."""
-    failed = []
+def expect_in(failed: list[str], what: str, done: subprocess.CompletedProcess[str], code: int, text: str) -> None:
+    good = done.returncode == code and text in done.stdout
+    print(f"{'passed' if good else 'FAILED'} {what}", flush=True)
+    if not good:
+        failed.append(what)
+        print(f"    expected {code} and {text!r}, but it ends with {done.returncode}:\n{done.stdout[-3000:]}")
+
+
+def replace(path: str, old: str, new: str) -> None:
+    text = (PROJECT / path).read_text(encoding="utf-8")
+    assert text.count(old) == 1, f"{path} does not contain this once: {old}"
+    (PROJECT / path).write_text(text.replace(old, new), encoding="utf-8")
+
+
+def test_library() -> list[str]:
+    """The minimal project without its program: only a library, which includes a generated header."""
+    failed: list[str] = []
+    expect = partial(expect_in, failed)
+    replace("CMakeLists.txt", "add_executable(app app/main.cpp)\ntarget_link_libraries(app PRIVATE control product_flags Threads::Threads)\n",
+            "file(WRITE ${CMAKE_BINARY_DIR}/include/version.hpp \"#define VERSION_MAJOR 1\\n\")\n"
+            "target_include_directories(control PRIVATE ${CMAKE_BINARY_DIR}/include)\n")
+    replace("CMakeLists.txt", "DEPENDS control app)", "DEPENDS control)")
+    replace("src/control.cpp", "#include <algorithm>\n", "#include <algorithm>\n\n#include \"version.hpp\"\n")
+    replace("gate/gate.toml", 'product = ["src", "app"]', 'product = ["src"]')
+    replace("gate/gate.toml", '[[stack.thread]]\nentry = "control_thread"\nlimit = 2048\n', "")
+    replace("gate/gate.toml", "[off]\n", "[off]\nstack = \"a library has no thread\"\n")
+    expect("generated header that no setting names", script("check_findings.py"), 1, "build/include/version.hpp: is part of the product")
+    replace("gate/gate.toml", 'product = ["src"]', 'product = ["src", "build/include"]')
+    expect("generated header that ships", script("check_findings.py"), 1, "build/include/version.hpp:1: macro 'VERSION_MAJOR'")
+    replace("gate/gate.toml", 'product = ["src", "build/include"]', 'exempt = ["build/include"]\nproduct = ["src"]')
+    expect("generated header that is exempt", script("check_findings.py"), 0, "passed findings")
+    outside = script("check_findings.py", GATE_BUILD_DIR=str(FOLDER / "elsewhere"))
+    expect("the same with the build files in another place", outside, 0, "passed findings")
+    expect("library without a program", script("check_flags.py"), 0, "the product has no program")
+    for name in ("realtime", "atomics", "control_flow", "conversions", "initialised", "results"):
+        expect(f"library: {name}", script(f"check_{name}.py"), 0, f"passed {name}")
+
+    replace("tests/test_control.cpp", "int main() {\n", "int main() {\n    volatile float zero{0.0F};\n    zero = 1.0F / zero;\n")
+    expect("false alarm of a sanitizer", script("check_tests.py", "gate-asan"), 1, "division by zero")
+    ignore = '\n[[sanitizer.ignore]]\nsanitizer = "float-divide-by-zero"\nfile = "{}"\nreason = "{}"\n'
     settings = PROJECT / "gate/gate.toml"
     clean = settings.read_text(encoding="utf-8")
+    for what, file, reason, name, code, text in (
+        ("false alarm that a test file may ignore", "tests/test_control.cpp", "divides on purpose", "check_tests.py", 0, "divides on purpose"),
+        ("sanitizer that ignores code that ships", "src/control.cpp", "x", "check_flags.py", 2, "src/control.cpp ships"),
+        ("the same by a detour", "tests/../src/control.cpp", "x", "check_flags.py", 2, "src/control.cpp ships"),
+        ("sanitizer that ignores without a reason", "tests/test_control.cpp", "", "check_flags.py", 2, "needs sanitizer, file and reason"),
+        ("sanitizer that ignores a missing file", "tests/old.cpp", "x", "check_flags.py", 2, "there is no file tests/old.cpp"),
+    ):
+        settings.write_text(clean + ignore.format(file, reason), encoding="utf-8")
+        expect(what, script(name, *(["gate-asan"] if name == "check_tests.py" else [])), code, text)
+    # std::map gives a false alarm in the build for MemorySanitizer. An error in a header of the product must still show.
+    replace("tests/test_control.cpp", "#include <cstdlib>\n", "#include <cstdlib>\n#include <map>\n")
+    replace("tests/test_control.cpp", "    zero = 1.0F / zero;\n", "    std::map<int, int> squares{};\n    for (int i = 0; i < 20; ++i) {\n"
+            "        squares[i * 7 % 20] = i * i;\n    }\n    squares.erase(3);\n    int sum{0};\n    for (const auto& entry : squares) {\n"
+            "        sum += entry.second;\n    }\n    if (sum < 0) {\n        return EXIT_FAILURE;\n    }\n    static_cast<void>(zero);\n")
+    settings.write_text(clean, encoding="utf-8")
+    expect("false alarm of MemorySanitizer", script("check_tests.py", "gate-msan"), 1, "use-of-uninitialized-value")
+    allowed = clean + ignore.replace("float-divide-by-zero", "memory").format("tests/test_control.cpp", "std::map")
+    settings.write_text(allowed, encoding="utf-8")
+    expect("the same, ignored in this file", script("check_tests.py", "gate-msan"), 0, "ignores tests/test_control.cpp: std::map")
+    replace("src/control.hpp", "private:\n", "    template <class T>\n    [[nodiscard]] bool planted(const T& value) const noexcept {\n"
+            "        return value > T{};\n    }\n\nprivate:\n")
+    replace("tests/test_control.cpp", "    if (sum < 0) {", "    const int* const unset = ::new int;  // NOLINT\n    if (loop.planted(*unset) && (sum < 0)) {")
+    replace("tests/test_control.cpp", "    control::Loop loop{};\n", "")
+    replace("tests/test_control.cpp", "    volatile float zero{0.0F};\n", "    control::Loop loop{};\n    volatile float zero{0.0F};\n")
+    expect("real error in a header of the product, in that file", script("check_tests.py", "gate-msan"), 1, "use-of-uninitialized-value")
+    settings.write_text(clean + '\n[builds.variables]\nRT_SANITIZER = "thread"\n', encoding="utf-8")
+    expect("CMake variable for all builds", script("check_flags.py"), 1, "built with -fsanitize=thread, which is not in")
+    settings.write_text(clean, encoding="utf-8")
+    return failed
 
-    def expect(what: str, done: subprocess.CompletedProcess[str], code: int, text: str) -> None:
-        good = done.returncode == code and text in done.stdout
-        print(f"{'passed' if good else 'FAILED'} {what}")
-        if not good:
-            failed.append(what)
-            print(f"    expected {code} and {text!r}, but it ends with {done.returncode}:\n{done.stdout[-3000:]}")
+
+def test_submodule(version: str) -> list[str]:
+    """What happens when settings are wrong or the gate changes. Every case names the text that it must print."""
+    failed: list[str] = []
+    expect = partial(expect_in, failed)
+    settings = PROJECT / "gate/gate.toml"
+    clean = settings.read_text(encoding="utf-8")
 
     def with_settings(what: str, text: str, name: str, code: int, output: str) -> None:
         assert text != clean, what
@@ -144,6 +213,8 @@ def test_submodule(version: str) -> list[str]:
     commit(PROJECT, "baseline")
 
     settings.unlink()
+    presets = subprocess.run(["cmake", "--list-presets"], cwd=PROJECT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    expect("shared presets that the project includes, to use them by hand", presets, 0, '"gate-asan"')
     expect("project without settings", script("check_flags.py"), 2, "contains gate/gate.toml")
     settings.write_text(clean, encoding="utf-8")
     expect("settings are restored", script("check_config.py"), 0, "passed config")
@@ -156,8 +227,8 @@ def finish(failed: list[str]) -> NoReturn:
 
 
 def main() -> None:
-    parts = sys.argv[1:] or ["minimal", "submodule", "merge", "nightly"]
-    if unknown := set(parts) - {"minimal", "submodule", "merge", "nightly", "--prepare"}:
+    parts = sys.argv[1:] or ["minimal", "library", "submodule", "merge", "nightly"]
+    if unknown := set(parts) - {"minimal", "library", "submodule", "merge", "nightly", "--prepare"}:
         sys.exit(f"no such part: {', '.join(unknown)}\n{__doc__}")
     failed = []
 
@@ -171,7 +242,10 @@ def main() -> None:
     if "minimal" in parts:
         prepare("minimal")
         run_all("minimal")
-    if parts == ["minimal"]:
+    if "library" in parts:
+        prepare("minimal")
+        failed += test_library()
+    if not set(parts) - {"minimal", "library"}:
         finish(failed)
     version = prepare("project")
     if "--prepare" in parts:

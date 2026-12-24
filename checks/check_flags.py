@@ -91,7 +91,7 @@ def check_build(built: lib.Build, kind: str, compiler: str) -> tuple[list[lib.Fi
     compiled, linked = set(), 0
     for words in commands(built.log):
         flags, source, system = flags_of(words)
-        place = lib.relative(source) if source else f"{built.preset} link command"
+        place = lib.place(source, built.folder) if source else f"{built.preset} link command"
         if Path(words[0]).name != compiler:
             findings.append(lib.Finding(place, 0, "B-01", f"built with {words[0]} instead of {compiler}"))
         findings += compare(place, flags, expected if source else lib.frozen("link"))
@@ -106,7 +106,9 @@ def check_build(built: lib.Build, kind: str, compiler: str) -> tuple[list[lib.Fi
         text = f"the {built.preset} log shows no compiler command for this file: is it called through another program?"
         findings.append(lib.Finding(path, 0, "B-01", text))
     if not linked and built.ok:
-        lib.cannot_run(f"the log of the {built.preset} build links no program")
+        if names := lib.programs(built):
+            lib.cannot_run(f"the log of the {built.preset} build does not show how {', '.join(names)} is linked")
+        print(f"note: the product has no program, so there are no link flags to check in {built.preset}")
     return findings, len(compiled)
 
 

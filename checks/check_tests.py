@@ -18,7 +18,7 @@ import lib
 def run_preset(preset: str, environment: dict[str, str]) -> tuple[list[lib.Finding], int]:
     built = lib.build(preset, "all")
     if not built.ok:
-        errors = lib.diagnostics(built) or [lib.Finding("CMakePresets.json", 0, "error", built.log[-1500:])]
+        errors = lib.diagnostics(built) or [lib.Finding("CMakeLists.txt", 0, "error", built.log[-1500:])]
         return [lib.Finding(e.path, e.line, e.rule, f"{preset}: {e.text}") for e in errors], 0
     ctest = ["ctest", "--test-dir", str(built.folder)]
     left_out = re.findall(r"Test\s+#\d+: (\S+)", lib.run([*ctest, "-N", "-L", f"^no-{preset}$"]).stdout)
@@ -41,6 +41,8 @@ def main() -> None:
     if unknown := set(presets) - set(known):
         lib.cannot_run(f"not in [builds] tests of gate/gate.toml: {', '.join(sorted(unknown))}")
     lib.BUILD_ROOT.mkdir(parents=True, exist_ok=True)
+    for entry in lib.SETTINGS["sanitizer"]["ignore"]:
+        lib.notice(f"the {entry['sanitizer']} sanitizer ignores {entry['file']}: {entry['reason']}")
     lanes = max(1, min(len(presets), lib.CPUS // 2))
     lib.CPUS = max(1, lib.CPUS // lanes)
     environment = lib.sanitizer_environment()

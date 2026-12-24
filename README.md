@@ -58,7 +58,7 @@ repaired.
 
 ```bash
 git submodule add https://github.com/Emre-Balci/hemmwerk.git
-cp -rn hemmwerk/templates/. .              # settings, presets and three short workflows
+cp -rn hemmwerk/templates/. .              # settings and three short workflows
 bash hemmwerk/checks/install_tools.sh      # GCC 15, Clang 21, CMake, Ninja
 ```
 

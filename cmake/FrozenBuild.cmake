@@ -58,6 +58,26 @@ if(RT_SANITIZER)
     endif()
     list(APPEND RT_COMPILE_FLAGS -g -fno-omit-frame-pointer -fsanitize=${RT_SANITIZER} -fno-sanitize-recover=all)
     list(APPEND RT_LINK_FLAGS -fsanitize=${RT_SANITIZER})
+
+    # Test files with a known false alarm, [[sanitizer.ignore]] in gate/gate.toml: a folder with one list for each file,
+    # whose first line names the file. It runs when all targets exist, because the property belongs to their folders.
+    set(RT_SANITIZER_IGNORE "" CACHE PATH "Folder with lists for -fsanitize-ignorelist")
+    function(rt_ignore_in folder)
+        file(GLOB lists "${RT_SANITIZER_IGNORE}/*.txt")
+        foreach(list IN LISTS lists)
+            file(STRINGS "${list}" name LIMIT_COUNT 1)
+            string(REGEX REPLACE "^# " "" name "${name}")
+            set_property(SOURCE "${name}" DIRECTORY "${folder}" APPEND
+                PROPERTY COMPILE_OPTIONS "-fsanitize-ignorelist=${list}")
+        endforeach()
+        get_property(below DIRECTORY "${folder}" PROPERTY SUBDIRECTORIES)
+        foreach(next IN LISTS below)
+            rt_ignore_in("${next}")
+        endforeach()
+    endfunction()
+    if(RT_SANITIZER_IGNORE)
+        cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL rt_ignore_in "${CMAKE_SOURCE_DIR}")
+    endif()
 endif()
 
 add_library(product_flags INTERFACE)

@@ -7,7 +7,6 @@
 /.gitmodules        @OWNER
 /gate/              @OWNER
 /.github/           @OWNER
-/CMakePresets.json  @OWNER
 
 # Needs no owner: the gate itself refuses new entries.
 /gate/baseline.txt

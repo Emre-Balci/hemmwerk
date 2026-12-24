@@ -56,7 +56,7 @@ REQUIRED = {
     "realtime.files": "realtime", "simulation.command": "simulation", "stack.thread": "stack",
 }
 # Tables whose keys the project chooses.
-_FREE = {"mutation.files", "realtime.banned", "stack.create", "stack.indirect", "stack.library"}
+_FREE = {"builds.variables", "mutation.files", "realtime.banned", "stack.create", "stack.indirect", "stack.library"}
 
 
 def _merge(shared: dict, own: dict, path: str = "") -> dict:
@@ -92,6 +92,14 @@ def _settings() -> dict:
             missing.append(f"[{section}] {key}" + (f" (or switch {check} off in [off])" if check else ""))
     if missing:
         _stop(f"gate/gate.toml does not set {', '.join(missing)}")
+    for entry in merged["sanitizer"]["ignore"]:
+        if not isinstance(entry, dict) or set(entry) != {"sanitizer", "file", "reason"} or not all(entry.values()):
+            _stop("[[sanitizer.ignore]] in gate/gate.toml needs sanitizer, file and reason, and nothing else")
+        file, product = PurePath(os.path.normpath(entry["file"])), merged["code"]["product"]
+        if any(file.is_relative_to(folder) for folder in product):
+            _stop(f"[[sanitizer.ignore]] in gate/gate.toml: {file} ships, so no sanitizer may ignore it")
+        if not (ROOT / file).is_file():
+            _stop(f"[[sanitizer.ignore]] in gate/gate.toml: there is no file {file}")
     return merged | {"off": off}
 
 
@@ -236,6 +244,12 @@ def _files_below(top: Path, skip_at_top: set[str]) -> list[str]:
         folders[:] = sorted(name for name in folders if name not in skip and Path(folder, name) != GATE)
         found += [relative(name, Path(folder)) for name in sorted(files) if name != ".git"]  # a file in a submodule
     return found
+
+
+def place(path: str | Path, build: Path) -> str:
+    """Path relative to the project. A generated file starts with build/, wherever the build folder is."""
+    full = Path(os.path.normpath(build / path))
+    return f"build/{full.relative_to(build).as_posix()}" if full.is_relative_to(build) else relative(full)
 
 
 def project_files() -> list[str]:
@@ -387,6 +401,45 @@ def _fingerprint() -> str:
     return digest.hexdigest()
 
 
+def _shared_variables(preset: str) -> dict[str, str] | None:
+    """The CMake variables of a preset in cmake/presets.json, or None if it is one of the project."""
+    presets = {entry["name"]: entry for entry in json.loads((GATE / "cmake/presets.json").read_text())["configurePresets"]}
+    if preset not in presets:
+        return None
+    parent = presets[preset].get("inherits")
+    return (_shared_variables(parent) or {} if parent else {}) | presets[preset].get("cacheVariables", {})
+
+
+def _sanitizer_ignorelists() -> Path:
+    """A folder with one list for each file of [[sanitizer.ignore]]. FrozenBuild.cmake gives it to that file only."""
+    lists: dict[Path, str] = {}
+    for entry in SETTINGS["sanitizer"]["ignore"]:
+        file = ROOT / os.path.normpath(entry["file"])
+        lists.setdefault(file, f"# {file}\n")
+        lists[file] += f"[{entry['sanitizer']}]\nsrc:{file}\n"
+        if entry["sanitizer"] == "memory":  # templates count as part of their header. Those of the project stay checked
+            lists[file] += "src:*/include/c++/*\n"
+    texts = list(lists.values())
+    folder = BUILD_ROOT / f"sanitizer_ignore_{hashlib.sha256(''.join(texts).encode()).hexdigest()[:8]}"
+    folder.mkdir(parents=True, exist_ok=True)
+    for number, text in enumerate(texts):  # several scripts may do this at once
+        own = folder / f"{number}.{os.getpid()}"
+        own.write_text(text, encoding="utf-8")
+        own.replace(folder / f"{number}.txt")
+    return folder
+
+
+def configure(preset: str, folder: Path | str, project: Path = ROOT) -> subprocess.CompletedProcess[str]:
+    """Configures a build from scratch. The project does not need the shared presets in its own CMakePresets.json."""
+    shared = _shared_variables(preset)
+    variables = (shared or {}) | SETTINGS["builds"]["variables"]
+    if SETTINGS["sanitizer"]["ignore"]:
+        variables["RT_SANITIZER_IGNORE"] = str(_sanitizer_ignorelists())
+    command = ["cmake", "--fresh", "-B", str(folder)]
+    command += ["--preset", preset] if shared is None else ["-S", str(project), "-G", "Ninja"]
+    return run(command + [f"-D{name}={value}" for name, value in variables.items()], cwd=project)
+
+
 def build(preset: str, target: str = "product") -> Build:
     """Builds a preset for the gate, in a folder of its own. Scripts that need the same build share it.
 
@@ -405,8 +458,8 @@ def build(preset: str, target: str = "product") -> Build:
             result.unlink()
         if target == "product":
             shutil.rmtree(folder)
-        configure = run(["cmake", "--fresh", "--preset", preset, "-B", str(folder)])
-        log, ok = configure.stdout, configure.returncode == 0
+        configured = configure(preset, folder)
+        log, ok = configured.stdout, configured.returncode == 0
         if ok:
             # -k 0: go on after an error, so that one run shows everything.
             make = run(["cmake", "--build", str(folder), "--target", target, "-j", str(CPUS), "--", "-v", "-k", "0"])
@@ -429,7 +482,7 @@ def diagnostics(built: Build) -> list[Finding]:
         rule = "error"
         if match["rule"]:  # GCC writes -Werror=name, Clang -Werror,-Wname
             rule = match["rule"].split(",")[-1].replace("-Werror=", "-W")
-        found.append(Finding(relative(match["path"], built.folder), int(match["line"]), rule, match["text"]))
+        found.append(Finding(place(match["path"], built.folder), int(match["line"]), rule, match["text"]))
     return found
 
 
@@ -487,6 +540,16 @@ def shipped_files(built: Build) -> list[str]:
     return sorted(found)
 
 
+def programs(built: Build) -> list[str]:
+    """The programs and shared libraries that the target "product" links. A project that ships a library has none."""
+    listing = run(["ninja", "-C", str(built.folder), "-t", "targets", "all"]).stdout
+    linked = set(re.findall(r"^(.+?): \w+_(?:EXECUTABLE|SHARED_LIBRARY|SHARED_MODULE)_LINKER_", listing, re.MULTILINE))
+    needed = run(["ninja", "-C", str(built.folder), "-t", "inputs", "product"])
+    if needed.returncode != 0:
+        cannot_run(f"ninja cannot list what the target product needs\n{needed.stdout[-1000:]}")
+    return sorted(linked & {line.strip() for line in needed.stdout.splitlines()})
+
+
 def banned_flags(built: Build) -> list[Finding]:
     """Flags of [never] in the compiler commands of a build, tests and simulation included."""
     never = set(frozen("never"))
@@ -539,7 +602,7 @@ def tidy(checks: Iterable[str] = ()) -> list[Finding]:
         key = _fingerprint()
         old = json.loads(result.read_text(encoding="utf-8")) if result.exists() else {}
         if old.get("key") != key:
-            arguments = ["-p", str(built.folder), "--quiet", f"--header-filter=^{re.escape(str(ROOT))}/"]
+            arguments = ["-p", str(built.folder), "--quiet", f"--header-filter=^({re.escape(str(ROOT))}|{re.escape(str(built.folder))})/"]
             if checks:
                 arguments.append(f"--checks=-*,{','.join(checks)}")
             with ThreadPoolExecutor(CPUS) as pool:
@@ -547,7 +610,7 @@ def tidy(checks: Iterable[str] = ()) -> list[Finding]:
             findings: set[Finding] = set()
             for path, output in zip(sources, outputs):
                 parsed = [
-                    Finding(relative(match["path"]), int(match["line"]), match["rule"].split(",")[0], match["text"])
+                    Finding(place(match["path"], built.folder), int(match["line"]), match["rule"].split(",")[0], match["text"])
                     for match in _DIAGNOSTIC.finditer(output.stdout)
                     if match["rule"]
                 ]

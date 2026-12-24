@@ -102,7 +102,7 @@ class Copy:
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         lib.copy_project(folder)
-        done = lib.run(["cmake", "--preset", lib.SETTINGS["mutation"]["build"], "-B", "build/mutant"], cwd=folder)
+        done = lib.configure(lib.SETTINGS["mutation"]["build"], "build/mutant", folder)
         if done.returncode != 0:
             lib.cannot_run(f"cannot configure the build\n{done.stdout[-1500:]}")
 
