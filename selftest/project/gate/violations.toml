@@ -1,0 +1,556 @@
+# Violations of this project. Together with the shared ones in defaults/violations.toml every check must find its own.
+# That file explains the format.
+#
+# The slow ones come first, because the script starts them in this order.
+
+[[violation]]
+check = "tests"
+arguments = ["gate-asan"]
+what = "read after free, for AddressSanitizer"
+append = "tests/test_telegram.cpp"
+code = '''
+#include <memory>
+TEST_CASE(planted) {
+    auto owner = std::make_unique<int>(1);
+    const int* const planted_pointer = owner.get();
+    owner.reset();
+    CHECK(*planted_pointer != 123456);
+}
+'''
+expect = '(?s)heap-use-after-free.*telegram fails in the gate-asan build'
+
+[[violation]]
+check = "tests"
+with_previous = true
+what = "signed overflow, for UndefinedBehaviorSanitizer"
+append = "tests/test_pi_controller.cpp"
+code = '''
+#include <limits>
+TEST_CASE(planted) {
+    volatile int large = std::numeric_limits<int>::max();
+    CHECK((large + 1) != 5);
+}
+'''
+expect = '(?s)signed integer overflow.*pi_controller fails in the gate-asan build'
+
+[[violation]]
+check = "tests"
+arguments = ["gate-tsan"]
+what = "data race, for ThreadSanitizer"
+append = "tests/test_exchange.cpp"
+code = '''
+TEST_CASE(planted) {
+    int shared{0};
+    std::thread other{[&shared]() noexcept { shared = 1; }};
+    CHECK(shared != 5);
+    other.join();
+}
+'''
+expect = '(?s)data race.*exchange fails in the gate-tsan build'
+
+[[violation]]
+check = "tests"
+arguments = ["gate-msan"]
+what = "read of an uninitialised value, for MemorySanitizer"
+append = "tests/test_telegram.cpp"
+code = '''
+#include <memory>
+TEST_CASE(planted) {
+    const std::unique_ptr<int> planted_value{::new int};
+    CHECK(*planted_value != 123456);
+}
+'''
+expect = '(?s)use-of-uninitialized-value.*telegram fails in the gate-msan build'
+
+[[violation]]
+check = "tests"
+arguments = ["gate-rtsan"]
+what = "malloc that Clang cannot see at compile time, for RealtimeSanitizer"
+append = "tests/test_real_time.cpp"
+code = '''
+#include <cstdlib>
+#pragma clang diagnostic ignored "-Wfunction-effects"
+static void* (*volatile planted_function)(std::size_t) = &std::malloc;
+static void planted_loop() noexcept [[clang::nonblocking]] {
+    escape = planted_function(16U);
+}
+TEST_CASE(planted) {
+    planted_loop();
+}
+'''
+expect = '(?s)RealtimeSanitizer: unsafe-library-call.*real_time fails in the gate-rtsan build'
+
+[[violation]]
+check = "tests"
+arguments = ["gate-gcc-release"]
+what = "allocation in a real-time section, for the counting allocator"
+append = "tests/test_real_time.cpp"
+code = '''
+TEST_CASE(planted) {
+    const test::RealTimeSection section{};
+    const auto memory = std::make_unique<int>(1);
+    escape = memory.get();
+    CHECK(test::RealTimeSection::allocations() == 0U);
+}
+'''
+expect = '(?s)failed: test::RealTimeSection::allocations\(\) == 0U.*real_time fails in the gate-gcc-release build'
+
+[[violation]]
+check = "tests"
+with_previous = true
+what = "controller that is far too fast, for the short simulation"
+replace = "tests/support/demo_loop.hpp"
+find = "p.controller = {0.1F, 1.0F, 50.0F,"
+code = "p.controller = {0.1F, 90.0F, 0.0F,"
+expect = '(?s)FAILED [\w ]+: .*\(gain .*simulation fails in the gate-gcc-release build'
+
+[[violation]]
+check = "findings"
+subfolder = true
+what = "disabled warning without a reason"
+append = "src/rt/parameters.cpp"
+code = '''
+_Pragma("GCC diagnostic ignored \"-Wconversion\"")
+'''
+expect = 'parameters\.cpp:\d+: a disabled warning needs a comment with the reason'
+
+[[violation]]
+check = "findings"
+with_previous = true
+what = "file of the product in a folder that gate.toml does not list"
+create = "drivers/planted.cpp"
+code = '''
+int planted_driver() noexcept;
+int planted_driver() noexcept {
+    return 1;
+}
+'''
+and_replace = "CMakeLists.txt"
+and_find = "    src/rt/telegram.cpp)"
+and_code = "    src/rt/telegram.cpp\n    drivers/planted.cpp)"
+expect = 'drivers/planted\.cpp: is part of the product, but in no folder of \[code\]'
+
+[[violation]]
+check = "findings"
+with_previous = true
+what = "finding of the MISRA checker"
+replace = "gate/gate.toml"
+find = '''
+# the gate says in every run that no MISRA checker has run.
+command = []'''
+code = '''
+# the gate says in every run that no MISRA checker has run.
+command = ["echo", "src/rt/telegram.cpp:1: planted finding [MISRA-0.0.0]"]'''
+expect = 'telegram\.cpp:1: planted finding \[MISRA-0\.0\.0\]'
+
+[[violation]]
+check = "mutation"
+commit = true
+what = "new safety-critical code without a test"
+append = "src/rt/telegram.cpp"
+code = '''
+bool planted(const int a, const int b) noexcept {
+    return a < b;
+}
+'''
+and_create = ".gitattributes"  # git then shows no lines of this file, unless the script insists
+and_code = '''
+src/rt/telegram.cpp -diff
+'''
+expect = 'telegram\.cpp:\d+: no test notices when this line becomes: return a <= b;'
+
+[[violation]]
+check = "fuzz"
+arguments = ["--seconds", "60"]
+commit = true
+subfolder = true
+what = "missing length check in the telegram decoder"
+replace = "src/rt/telegram.cpp"
+find = "state_ = (byte <= kMaxPayload) ? State::kCounter : State::kSync;"
+code = "state_ = State::kCounter;"
+expect = 'fuzz/fuzz_telegram\.cpp: .*; repeat it with fuzz_telegram \S+crash-\w+'
+
+[[violation]]
+check = "mutation"
+what = "safety-critical file that was renamed, so its pattern matches nothing"
+replace = "gate/gate.toml"
+find = "\"src/rt/telegram.*\" = "
+code = "\"src/rt/old_name.*\" = "
+exit = 2
+expect = 'src/rt/old_name\.\* matches no file'
+
+[[violation]]
+check = "fuzz"
+what = "parser that was renamed, so its pattern matches nothing"
+replace = "gate/gate.toml"
+find = "files = [\"src/rt/parameters.*\", "
+code = "files = [\"src/rt/old_name.*\", "
+exit = 2
+expect = 'src/rt/old_name\.\* matches no file'
+
+[[violation]]
+check = "realtime"
+what = "allocation"
+append = "src/rt/control_task.cpp"
+code = '''
+int* planted_allocation() noexcept [[clang::nonblocking]] {
+    return ::new int{1};
+}
+'''
+expect = 'control_task\.cpp:\d+: .*must not allocate.*-Wfunction-effects'
+
+[[violation]]
+check = "realtime"
+with_previous = true
+what = "lock behind a helper function"
+append = "src/rt/control_task.cpp"
+code = '''
+#include <mutex>
+std::mutex planted_mutex;
+static void planted_helper() noexcept {
+    planted_mutex.lock();
+}
+void planted_lock() noexcept [[clang::nonblocking]] {
+    planted_helper();
+}
+'''
+expect = 'control_task\.cpp:\d+: .*nonblocking.* must not call .*planted_helper.*-Wfunction-effects'
+
+[[violation]]
+check = "realtime"
+what = "entry point without the attribute"
+replace = "src/rt/control_task.hpp"
+find = "[[nodiscard]] float step(std::uint32_t now_us, float reference) noexcept [[clang::nonblocking]];"
+code = "[[nodiscard]] float step(std::uint32_t now_us, float reference) noexcept;"
+expect = 'rt::ControlTask::step is a real-time entry point without \[\[clang::nonblocking\]\]'
+
+[[violation]]
+check = "realtime"
+what = "allocation in another file, with Clang's warning switched off: only the call graph shows it"
+append = "src/rt/parameters.cpp"
+code = '''
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+void* volatile planted_memory{nullptr};
+void planted_malloc() noexcept {
+    planted_memory = std::malloc(16U);
+}
+void planted_array(const unsigned n) noexcept {
+    planted_memory = ::new int[n];
+}
+void planted_print(const unsigned n) noexcept {
+    std::printf("%u\n", n);
+}
+int planted_index(const std::array<int, 4>& values, const unsigned n) {
+    return values.at(n);
+}
+'''
+and_replace = "src/rt/control_task.cpp"
+and_find = "void ControlTask::restart() noexcept [[clang::nonblocking]] {"
+and_code = '''
+}  // namespace rt
+void planted_malloc() noexcept;
+void planted_array(unsigned n) noexcept;
+void planted_print(unsigned n) noexcept;
+int planted_index(const std::array<int, 4>& values, unsigned n);
+#ifdef __clang__
+#pragma clang diagnostic ignored "-Wfunction-effects"
+#endif
+namespace rt {
+void ControlTask::restart() noexcept [[clang::nonblocking]] {
+    planted_malloc();
+    planted_array(3U);
+    planted_print(3U);
+    (void)planted_index({}, 3U);'''
+expect = 'restart -> planted_malloc -> malloc: it allocates or frees memory \[M-01\]'
+
+[[violation]]
+check = "realtime"
+with_previous = true
+what = "the same with an array"
+expect = 'restart -> planted_array -> operator new\[\]: it allocates or frees memory \[M-01\]'
+
+[[violation]]
+check = "realtime"
+with_previous = true
+what = "the same with printf, which the hardening replaces by another function"
+expect = 'restart -> planted_print -> printf: it does input or output \[LP-01\]'
+
+[[violation]]
+check = "realtime"
+with_previous = true
+what = "the same with an exception of the standard library"
+expect = 'restart -> planted_index -> std::__throw_out_of_range_fmt: it throws \[L-01\]'
+
+[[violation]]
+check = "stack"
+what = "call chain that is too deep in total, with harmless frames, one of them of a constructor"
+replace = "src/rt/control_task.cpp"
+find = "void ControlTask::restart() noexcept [[clang::nonblocking]] {"
+code = '''
+struct Planted final {
+    __attribute__((noinline)) explicit Planted(volatile char* buffer) noexcept [[clang::nonblocking]];
+};
+Planted::Planted(volatile char* const buffer) noexcept [[clang::nonblocking]] {
+    volatile char inner[1500];
+    inner[0] = buffer[0];
+    buffer[1] = inner[0];
+}
+__attribute__((noinline)) static void planted_deep() noexcept [[clang::nonblocking]] {
+    volatile char outer[1500];
+    outer[0] = 1;
+    const Planted object{outer};
+}
+void ControlTask::restart() noexcept [[clang::nonblocking]] {
+    planted_deep();'''
+and_replace = "app/main.cpp"
+and_find = "    std::int64_t next = now_ns() + kPeriodNs;"
+and_code = "    context.task->restart();\n    std::int64_t next = now_ns() + kPeriodNs;"
+expect = 'the deepest call chain needs 3\d\d\d bytes, the limit is 2048: .*planted_deep \d+ \+ rt::Planted::Planted 1\d\d\d'
+
+[[violation]]
+check = "stack"
+what = "library function whose stack use nobody has measured"
+replace = "app/main.cpp"
+find = "    std::int64_t next = now_ns() + kPeriodNs;"
+code = "    std::puts(\"start\");\n    std::int64_t next = now_ns() + kPeriodNs;"
+expect = 'main\.cpp:\d+: the stack use of puts is unknown'
+
+[[violation]]
+check = "stack"
+with_previous = true
+what = "call through a pointer"
+replace = "app/main.cpp"
+find = "struct LoopContext final {"
+code = "void (*volatile planted_hook)() noexcept {nullptr};\n\nstruct LoopContext final {"
+and_replace = "app/main.cpp"
+and_find = "        next += kPeriodNs;"
+and_code = "        planted_hook();\n        next += kPeriodNs;"
+expect = 'main\.cpp:\d+: call through a pointer or virtual function: list its targets'
+
+[[violation]]
+check = "stack"
+with_previous = true
+what = "thread that gate.toml does not list, although its last name is the same"
+replace = "app/main.cpp"
+find = "bool run(const rt::Parameters& parameters, const std::uint32_t cycles) noexcept {"
+code = '''
+struct Planted final {
+    static void* control_thread(void* const argument) noexcept {
+        return argument;
+    }
+};
+
+bool run(const rt::Parameters& parameters, const std::uint32_t cycles) noexcept {'''
+and_replace = "app/main.cpp"
+and_find = "(pthread_join(thread, nullptr) != 0)"
+and_code = "(pthread_create(&thread, &attributes, &Planted::control_thread, nullptr) != 0) || (pthread_join(thread, nullptr) != 0)"
+expect = 'main\.cpp:\d+: starts &Planted::control_thread, which \[\[stack\.thread\]\] in gate/gate\.toml does not list'
+
+[[violation]]
+check = "control_flow"
+what = "recursion across two files: only the call graph shows it"
+append = "src/rt/telegram.cpp"
+code = '''
+int planted_other(int n) noexcept;
+int planted(const int n) noexcept {
+    return (n > 0) ? (planted_other(n - 1) ^ n) : 0;
+}
+'''
+and_append = "src/rt/control_task.cpp"
+and_code = '''
+int planted(int n) noexcept;
+int planted_other(const int n) noexcept {
+    return (n > 0) ? (planted(n - 1) ^ n) : 1;
+}
+'''
+expect = 'recursion: planted\w* -> planted\w* -> planted\w* \[S-01\]'
+
+[[violation]]
+check = "initialised"
+what = "member that the constructor forgets, in a header, although a second .clang-tidy switches all checks off"
+replace = "src/rt/telegram.hpp"
+find = "#endif  // RT_TELEGRAM_HPP"
+code = '''
+struct PlantedHeader {
+    PlantedHeader() noexcept : first{1} {}
+    int first;
+    int second;
+};
+#endif  // RT_TELEGRAM_HPP'''
+and_create = "src/.clang-tidy"
+and_code = '''
+Checks: '-*'
+'''
+expect = 'telegram\.hpp:\d+: .*cppcoreguidelines-pro-type-member-init'
+
+[[violation]]
+check = "results"
+what = "ignored error"
+append = "src/rt/parameters.cpp"
+code = '''
+void planted_ignored(rt::Parameters& parameters) noexcept {
+    rt::load_parameters("kp = 1", parameters);
+}
+'''
+expect = 'parameters\.cpp:\d+: .*-Wunused-result'
+
+[[violation]]
+check = "results"
+with_previous = true
+what = "error ignored on purpose, without a comment"
+append = "src/rt/parameters.cpp"
+code = '''
+void planted_silent(rt::Parameters& parameters) noexcept {
+    (void)rt::load_parameters("kp = 1", parameters);
+}
+'''
+expect = 'parameters\.cpp:\d+: say in a comment why this result is ignored'
+
+[[violation]]
+check = "results"
+with_previous = true
+what = "the same with static_cast"
+append = "src/rt/telegram.cpp"
+code = '''
+void planted_cast() noexcept {
+    static_cast<void>(rt::crc16(1U, 2U));
+}
+'''
+expect = 'telegram\.cpp:\d+: say in a comment why this result is ignored'
+
+[[violation]]
+check = "flags"
+what = "fast-math from the environment"
+environment = { CXXFLAGS = "-ffast-math" }
+expect = 'control_task\.cpp: built with the banned flag -ffast-math'
+
+[[violation]]
+check = "flags"
+with_previous = true
+what = "library hardening switched off for one file"
+replace = "CMakeLists.txt"
+find = "add_executable(rt_app app/main.cpp)"
+code = '''
+set_source_files_properties(app/main.cpp PROPERTIES COMPILE_OPTIONS "-U_GLIBCXX_ASSERTIONS")
+add_executable(rt_app app/main.cpp)'''
+expect = 'main\.cpp: built with -U_GLIBCXX_ASSERTIONS, which is not in'
+
+[[violation]]
+check = "flags"
+with_previous = true
+what = "another compiler version"
+replace = "gate/frozen_build.txt"
+find = "15.2.0"
+code = "15.1.0"
+expect = 'g\+\+-15 is version 15\.2\.0, frozen is 15\.1\.0'
+
+[[violation]]
+check = "flags"
+with_previous = true
+what = "other optimisation for one function"
+append = "src/rt/telegram.cpp"
+code = '''
+__attribute__((noinline, optimize("O3"))) int planted(const int a) noexcept {
+    return a;
+}
+'''
+expect = 'telegram\.cpp:\d+: gives one function other flags'
+
+[[violation]]
+check = "flags"
+with_previous = true
+what = "library hardening switched off inside a file"
+append = "src/rt/parameters.cpp"
+code = '''
+#undef _GLIBCXX_ASSERTIONS
+'''
+expect = 'parameters\.cpp:\d+: changes the library hardening inside the file'
+
+[[violation]]
+check = "flags"
+with_previous = true
+what = "other optimisation for a file, written as an operator"
+append = "src/rt/control_task.cpp"
+code = '''
+_Pragma("GCC optimize (\"O3\")")
+'''
+expect = 'control_task\.cpp:\d+: this pragma changes the code generation inside the file'
+
+[[violation]]
+check = "flags"
+with_previous = true
+what = "header that hides its own warnings"
+append = "src/rt/parameters.hpp"
+code = '''
+#pragma GCC system_header
+'''
+expect = 'parameters\.hpp:\d+: this pragma hides all warnings of the file'
+
+[[violation]]
+check = "flags"
+with_previous = true
+what = "own headers as system headers, which hides their warnings"
+replace = "CMakeLists.txt"
+find = "target_include_directories(rt_core PUBLIC src)"
+code = "target_include_directories(rt_core SYSTEM PUBLIC src)"
+expect = 'telegram\.cpp: -isystem src hides the warnings of the headers there'
+
+[[violation]]
+check = "flags"
+with_previous = true
+what = "banned flag in the simulation"
+append = "sim/CMakeLists.txt"
+code = '''
+target_compile_options(closed_loop PRIVATE -w)
+'''
+expect = 'sim/closed_loop\.cpp: built with the banned flag -w in gate-gcc-release'
+
+[[violation]]
+check = "flags"
+what = "compiler that is called through another program, which hides its flags"
+replace = "CMakeLists.txt"
+find = "find_package(Threads REQUIRED)"
+code = "find_package(Threads REQUIRED)\nset(CMAKE_CXX_COMPILER_LAUNCHER env)"
+expect = 'telegram\.cpp: the gate-gcc-release log shows no compiler command for this file'
+
+[[violation]]
+check = "config"
+what = "value outside its range"
+create = "config/planted_range.cfg"
+code = '''
+kp = 0.1
+ki = 5000
+'''
+expect = 'config/planted_range\.cfg:2: value outside its range'
+
+[[violation]]
+check = "config"
+with_previous = true
+what = "misspelt name"
+create = "config/planted_name.cfg"
+code = '''
+kpp = 0.1
+'''
+expect = 'config/planted_name\.cfg:1: unknown name'
+
+[[violation]]
+check = "simulation"
+what = "controller that is far too fast"
+replace = "tests/support/demo_loop.hpp"
+find = "p.controller = {0.1F, 1.0F, 50.0F,"
+code = "p.controller = {0.1F, 90.0F, 0.0F,"
+expect = 'sim: FAILED [\w ]+: .*\(gain '
+
+[[violation]]
+check = "hil"
+what = "bench tests that fail"
+replace = "gate/gate.toml"
+find = '''
+# HIL_BENCH is "true".
+command = []'''
+code = '''
+# HIL_BENCH is "true".
+command = ["false"]'''
+expect = 'the bench tests end with 1'

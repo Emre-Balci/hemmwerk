@@ -1,0 +1,95 @@
+# The slow checks, for every project that has this repository as a submodule. A project calls it from its own workflow,
+# which also has the timer: see templates/.github/workflows/nightly.yml. If a check fails, the merge gate blocks every
+# merge until a run passes again.
+
+name: Nightly (shared)
+
+on:
+  workflow_call:
+    inputs:
+      gate:
+        description: Path of this repository in the project, where it is a submodule
+        type: string
+        default: hemmwerk
+      project:
+        description: Folder of the project, if it is only a part of the repository
+        type: string
+        default: .
+      fuzz_seconds:
+        description: Fuzzing time in seconds, shared by all parsers
+        type: string
+        default: "7200"
+
+permissions:
+  contents: read
+
+env:
+  GATE: ${{ inputs.gate }}
+  FUZZ_SECONDS: ${{ inputs.fuzz_seconds || '7200' }}
+
+jobs:
+  simulation:
+    name: Full simulation (FS-26, V-11)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: bash "$GATE/checks/install_tools.sh"
+      - run: python3 "$GATE/checks/check_simulation.py"
+
+  fuzz:
+    name: Long fuzzing of every parser (FS-26)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: bash "$GATE/checks/install_tools.sh"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ inputs.project }}/build/gate/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+      - run: python3 "$GATE/checks/check_fuzz.py" --all --total-seconds "$FUZZ_SECONDS"
+      # Also after a crash: the input that caused it must be in the next runs.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() }}
+        with:
+          path: ${{ inputs.project }}/build/gate/corpus
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}
+        with:
+          name: fuzz-crashes
+          path: ${{ inputs.project }}/build/gate/crashes
+          if-no-files-found: ignore
+
+  planted:
+    name: Every check finds its planted violations (TO-08)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: bash "$GATE/checks/install_tools.sh"
+      - run: python3 "$GATE/checks/check_planted.py"
+
+  hil:
+    name: Tests on the bench (V-11)
+    # Off until there is a bench: set the repository variable HIL_BENCH to "true" and [hil] command in gate/gate.toml.
+    if: ${{ vars.HIL_BENCH == 'true' }}
+    runs-on: [self-hosted, hil-bench]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: python3 "$GATE/checks/check_hil.py"

@@ -1,0 +1,73 @@
+{
+    "version": 6,
+    "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+    "configurePresets": [
+        {
+            "name": "gate-base",
+            "hidden": true,
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+        },
+        {
+            "name": "gate-gcc-release",
+            "inherits": "gate-base",
+            "description": "The product, exactly as it ships, and its tests",
+            "cacheVariables": { "CMAKE_CXX_COMPILER": "g++-15" }
+        },
+        {
+            "name": "gate-clang-release",
+            "inherits": "gate-base",
+            "description": "The product built by Clang, for the analyses that only Clang has",
+            "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++-21" }
+        },
+        {
+            "name": "gate-asan",
+            "inherits": "gate-clang-release",
+            "description": "AddressSanitizer and UndefinedBehaviorSanitizer",
+            "cacheVariables": { "RT_SANITIZER": "address,undefined,float-divide-by-zero" }
+        },
+        {
+            "name": "gate-tsan",
+            "inherits": "gate-clang-release",
+            "description": "ThreadSanitizer",
+            "cacheVariables": { "RT_SANITIZER": "thread" }
+        },
+        {
+            "name": "gate-msan",
+            "inherits": "gate-clang-release",
+            "description": "MemorySanitizer",
+            "cacheVariables": { "RT_SANITIZER": "memory" }
+        },
+        {
+            "name": "gate-rtsan",
+            "inherits": "gate-clang-release",
+            "description": "RealtimeSanitizer, with the counting allocator",
+            "cacheVariables": { "RT_SANITIZER": "realtime" }
+        },
+        {
+            "name": "gate-fuzz",
+            "inherits": "gate-asan",
+            "description": "The parsers under libFuzzer",
+            "cacheVariables": { "RT_BUILD_FUZZERS": "ON" }
+        }
+    ],
+    "buildPresets": [
+        { "name": "gate-gcc-release", "configurePreset": "gate-gcc-release" },
+        { "name": "gate-clang-release", "configurePreset": "gate-clang-release" },
+        { "name": "gate-asan", "configurePreset": "gate-asan" },
+        { "name": "gate-tsan", "configurePreset": "gate-tsan" },
+        { "name": "gate-msan", "configurePreset": "gate-msan" },
+        { "name": "gate-rtsan", "configurePreset": "gate-rtsan" },
+        { "name": "gate-fuzz", "configurePreset": "gate-fuzz" }
+    ],
+    "testPresets": [
+        { "name": "gate-base", "hidden": true, "output": { "outputOnFailure": true } },
+        { "name": "gate-gcc-release", "inherits": "gate-base", "configurePreset": "gate-gcc-release" },
+        { "name": "gate-clang-release", "inherits": "gate-base", "configurePreset": "gate-clang-release" },
+        { "name": "gate-asan", "inherits": "gate-base", "configurePreset": "gate-asan" },
+        { "name": "gate-tsan", "inherits": "gate-base", "configurePreset": "gate-tsan" },
+        { "name": "gate-msan", "inherits": "gate-base", "configurePreset": "gate-msan" },
+        { "name": "gate-rtsan", "inherits": "gate-base", "configurePreset": "gate-rtsan" }
+    ]
+}

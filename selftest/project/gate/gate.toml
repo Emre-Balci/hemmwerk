@@ -1,0 +1,66 @@
+# Settings of this project for the merge gate. What is not here comes from defaults/gate.toml of the gate.
+
+[code]
+product = ["src", "app"]                  # folders with code that ships
+
+[planted]
+source = "src/rt/telegram.cpp"            # the shared violations go to the end of this file: real-time code of the product
+
+[realtime]
+# Every function that a real-time thread calls first. Each must be [[clang::nonblocking]]: Clang then checks
+# everything below it.
+entry_points = [
+    { function = "rt::ControlTask::step", header = "rt/control_task.hpp" },
+    { function = "rt::ControlTask::receive", header = "rt/control_task.hpp" },
+    { function = "rt::ControlTask::restart", header = "rt/control_task.hpp" },
+]
+# These files may not contain the banned names at all.
+files = ["src/rt/**"]
+except = ["src/rt/parameters.*"]          # runs only at start-up
+
+# Every thread of the product, with the largest stack that its deepest call chain may need, in bytes. The stack
+# that the thread really gets must be larger: interrupt or signal frames and the C library also use it.
+[[stack.thread]]
+entry = "control_thread"
+limit = 2048
+
+[stack.library]
+clock_gettime = 512                       # measured with glibc 2.43 on x86-64: less than this
+clock_nanosleep = 512                     # the same
+
+[config]
+files = ["config/*.cfg"]
+loader = ["{build}/rt_app", "--check-config"]   # the product itself, so its own loader is tested
+
+[[fuzz.target]]
+name = "telegram"
+files = ["src/rt/telegram.*", "src/rt/control_task.*", "fuzz/fuzz_telegram.cpp"]
+seeds = []
+
+[[fuzz.target]]
+name = "parameters"
+files = ["src/rt/parameters.*", "fuzz/fuzz_parameters.cpp", "fuzz/parameters.dict"]
+seeds = ["config"]
+dictionary = "fuzz/parameters.dict"
+
+# The safety-critical files, and the tests that must notice a fault in them, the most likely one first.
+[mutation.files]
+"src/rt/control_task.*" = ["control_task"]
+"src/rt/latest_value.hpp" = ["exchange", "control_task"]
+"src/rt/parameters.*" = ["parameters"]
+"src/rt/pi_controller.hpp" = ["pi_controller", "control_task"]
+"src/rt/spsc_queue.hpp" = ["exchange", "control_task"]
+"src/rt/telegram.*" = ["telegram", "control_task"]
+
+[simulation]
+command = ["{build}/sim/closed_loop", "--full"]
+
+[hil]
+# The command that runs the tests on the bench. The nightly job stays off until the repository variable
+# HIL_BENCH is "true".
+command = []
+
+[misra]
+# The command of your MISRA checker. It must print one finding per line: path:line: text [rule]. While it is empty,
+# the gate says in every run that no MISRA checker has run.
+command = []

@@ -1,0 +1,29 @@
+# Settings of this project for the merge gate. What is not here comes from hemmwerk/defaults/gate.toml, which also
+# explains every setting. A setting that the gate does not know stops it, so a typing error cannot weaken a check.
+
+[code]
+product = ["src", "app"]                  # folders with code that ships
+# exempt = ["third_party"]                # foreign code that ships: only its code generation is checked
+
+[planted]
+source = "src/control.cpp"                # the shared violations go to the end of this file: real-time code of the product
+
+[realtime]
+# Every function that a real-time thread calls first. Each must be [[clang::nonblocking]].
+entry_points = [
+    { function = "control::Loop::step", header = "control.hpp" },
+]
+files = ["src/**"]                        # these files may not contain a banned name at all
+
+# Every thread of the product, with the largest stack that its deepest call chain may need, in bytes.
+[[stack.thread]]
+entry = "control_thread"
+limit = 2048
+
+# Checks for which the project has nothing yet, each with the reason. Every run shows them. To switch one on, remove it
+# here and add its settings and a violation in gate/violations.toml; selftest/project of the gate shows how.
+[off]
+config = "the product reads no files"
+fuzz = "there is no parser yet"
+mutation = "the unit tests are not divided by file yet"
+simulation = "there is no simulation yet"

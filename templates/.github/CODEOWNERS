@@ -1,0 +1,13 @@
+# These files decide what the merge gate checks, so whoever can change them can switch it off. GitHub asks their owner
+# for a review. It insists on the approval only if the protection of main requires a review from code owners.
+#
+# Nobody can approve their own pull request, so name at least two owners.
+
+/hemmwerk           @OWNER
+/.gitmodules        @OWNER
+/gate/              @OWNER
+/.github/           @OWNER
+/CMakePresets.json  @OWNER
+
+# Needs no owner: the gate itself refuses new entries.
+/gate/baseline.txt

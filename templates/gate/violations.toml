@@ -1,0 +1,13 @@
+# Violations of this project. The shared ones are in hemmwerk/defaults/violations.toml, which also explains the format.
+# These checks need a violation here, unless [off] in gate/gate.toml switches them off: tests, config, fuzz, mutation,
+# simulation. This one is an example for a test program tests/test_control.cpp that CTest calls "control".
+
+[[violation]]
+check = "tests"
+arguments = ["gate-gcc-release"]
+what = "test that fails"
+append = "tests/test_control.cpp"
+code = '''
+static const int planted = [] { std::abort(); return 0; }();
+'''
+expect = 'control fails in the gate-gcc-release build'

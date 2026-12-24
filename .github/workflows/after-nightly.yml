@@ -1,0 +1,40 @@
+# Brings the result of the nightly run into the open pull requests: after a failed night, those that were already green
+# must not merge, and after the repair the others may go on. A project calls it from its own workflow: see
+# templates/.github/workflows/after-nightly.yml.
+
+name: After nightly (shared)
+
+on:
+  workflow_call:
+    inputs:
+      gate:
+        description: Path of this repository in the project, where it is a submodule
+        type: string
+        default: hemmwerk
+      project:
+        description: Folder of the project, if it is only a part of the repository
+        type: string
+        default: .
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: write # starts the last job of the merge gate again
+
+env:
+  GATE: ${{ inputs.gate }}
+
+jobs:
+  recheck:
+    name: Ask again in every open pull request
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: python3 "$GATE/checks/recheck_pull_requests.py"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_CONCLUSION: ${{ github.event.workflow_run.conclusion }}

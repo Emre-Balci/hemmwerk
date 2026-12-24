@@ -1,0 +1,28 @@
+# Tests the gate itself: puts it as a submodule into the projects in selftest/ and runs everything there.
+
+name: Self-test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  selftest:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [minimal, submodule, merge, nightly]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash checks/install_tools.sh
+      - run: python3 selftest/run.py ${{ matrix.part }}

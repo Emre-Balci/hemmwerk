@@ -1,0 +1,167 @@
+# Everything that must pass before a merge, for every project that has this repository as a submodule. A project calls it
+# from its own workflow: see templates/.github/workflows/merge-gate.yml. Every step is one script in checks/, so
+# checks/run.py gives the same result on your own computer.
+
+name: Merge gate (shared)
+
+on:
+  workflow_call:
+    inputs:
+      gate:
+        description: Path of this repository in the project, where it is a submodule
+        type: string
+        default: hemmwerk
+      project:
+        description: Folder of the project, if it is only a part of the repository
+        type: string
+        default: .
+
+permissions:
+  contents: read
+
+env:
+  GATE: ${{ inputs.gate }}
+  # The commit to compare with. Fuzzing and planted faults look only at what has changed since then. For a pull request
+  # GitHub checks out its merge into the target branch, so the first parent is the newest commit of that branch.
+  GATE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || github.event.before }}
+
+jobs:
+  static:
+    name: Static checks
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          fetch-depth: 0 # the scripts compare with GATE_BASE
+          persist-credentials: false
+      - name: Install the frozen tools
+        id: tools
+        run: bash "$GATE/checks/install_tools.sh"
+      # A failed step does not stop the others, so that one run shows everything.
+      - name: Frozen compiler and flags (B-01, B-02, B-08)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python3 "$GATE/checks/check_flags.py"
+      - name: No new warning or finding (V-07)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python3 "$GATE/checks/check_findings.py"
+      - name: Real-time functions never wait, allocate or throw (M-01, C-03, API-01, L-01, S-31)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python3 "$GATE/checks/check_realtime.py"
+      - name: Every atomic is lock-free (C-06)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python3 "$GATE/checks/check_atomics.py"
+      - name: No recursion, goto or setjmp (S-01)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python3 "$GATE/checks/check_control_flow.py"
+      - name: Every stack stays below its limit (M-10)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python3 "$GATE/checks/check_stack.py"
+      - name: No narrowing or mixed signs (L-08, N-05)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python3 "$GATE/checks/check_conversions.py"
+      - name: Everything is initialised (S-27)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python3 "$GATE/checks/check_initialised.py"
+      - name: No result is ignored (S-11)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python3 "$GATE/checks/check_results.py"
+      - name: Parameter files load with the product's own loader (V-20)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python3 "$GATE/checks/check_config.py"
+
+  tests:
+    # When this gets slow, give every preset a job of its own: check_tests.py takes the names of presets.
+    name: Tests, short simulation and sanitizers (FS-26, S-09, N-07, M-12)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: bash "$GATE/checks/install_tools.sh"
+      - run: python3 "$GATE/checks/check_tests.py"
+
+  fuzz:
+    name: Changed parsers survive fuzzing (FS-26)
+    runs-on: ubuntu-26.04
+    # 15 minutes for as many parsers as the runner has processors, then for the next ones.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash "$GATE/checks/install_tools.sh"
+      # Starts from the inputs that the nightly runs have found.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ inputs.project }}/build/gate/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+      - run: python3 "$GATE/checks/check_fuzz.py"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}
+        with:
+          name: fuzz-crashes
+          path: ${{ inputs.project }}/build/gate/crashes
+          if-no-files-found: ignore
+
+  mutation:
+    name: Tests notice faults in changed lines (V-16)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash "$GATE/checks/install_tools.sh"
+      - run: python3 "$GATE/checks/check_mutation.py"
+
+  planted:
+    name: Checks find their planted violations, if the tools changed (TO-08)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash "$GATE/checks/install_tools.sh"
+      - run: python3 "$GATE/checks/check_planted.py" --if-tools-changed
+
+  merge-gate:
+    # recheck_pull_requests.py starts this job again after every nightly run. Its name is in defaults/gate.toml.
+    name: Merge gate
+    needs: [static, tests, fuzz, mutation, planted]
+    # Runs always: a skipped job would count as passed.
+    if: ${{ always() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the result of the last nightly run
+      pull-requests: read # the label of a pull request that repairs it
+    steps:
+      - name: Every other job has passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: The last nightly run has passed
+        run: python3 "$GATE/checks/check_last_nightly.py"
+        env:
+          GH_TOKEN: ${{ github.token }}

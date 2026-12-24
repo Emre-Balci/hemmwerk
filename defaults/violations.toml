@@ -1,0 +1,352 @@
+# Planted violations for every project: every check must find its own (TO-08). check_planted.py changes a copy of the
+# project and expects that the check fails with this message. {source} is the file [planted] source of the project,
+# {name} its name without the folder.
+# Violations that need more than this file are in gate/violations.toml of the project, in the same format.
+#
+#   check          check_<name>.py; arguments: how to call it
+#   append         adds the code to the end of this file
+#   create         writes the code to a new file
+#   replace        replaces the text "find" in this file by the code
+#   and_...        a second change for the same violation
+#   environment    variables for the check
+#   commit         true: the project before the violation is the merge base, for checks that look at changes
+#   subfolder      true: the project is a subfolder of the repository
+#   exit           expected exit code, 1 if missing
+#   expect         regular expression that the output must contain
+#   with_previous  true: goes into the same copy as the violation above, which saves a run. Without code, it only
+#                  expects one more message.
+#
+
+[[violation]]
+check = "findings"
+commit = true
+subfolder = true
+what = "compiler warning"
+append = "{source}"
+code = '''
+int planted_warning(const int used, const int forgotten) noexcept {
+    return used;
+}
+'''
+expect = '{source}:\d+: unused parameter .*-Wunused-parameter'
+
+[[violation]]
+check = "findings"
+with_previous = true
+what = "clang-tidy finding"
+append = "{source}"
+code = '''
+long planted_product(const int a, const int b) noexcept {
+    return a * b;
+}
+'''
+expect = '{source}:\d+: .*\[bugprone-implicit-widening-of-multiplication-result\]'
+
+[[violation]]
+check = "findings"
+with_previous = true
+what = "suppressed finding without a reason"
+append = "{source}"
+code = '''
+int planted_suppression(const int a) noexcept { return a; }  // NOLINT
+'''
+expect = '{source}:\d+: write NOLINT\(<check>\): <reason>'
+
+[[violation]]
+check = "findings"
+with_previous = true
+what = "new entry in the baseline, although nothing needs it"
+append = "gate/baseline.txt"
+code = '''
+findings | planted-check | {source} | int planted();
+'''
+expect = 'the baseline may only shrink: findings \| planted-check'
+
+[[violation]]
+check = "findings"
+what = "misspelt check name, which clang-tidy itself ignores"
+replace = "gate/.clang-tidy"
+find = "  -misc-include-cleaner,"
+code = "  -misc-include-cleaner,\n  misc-no-recursions,"
+exit = 2
+expect = 'unknown check .misc-no-recursions.'
+
+[[violation]]
+check = "realtime"
+what = "sleep"
+append = "{source}"
+code = '''
+#include <unistd.h>
+void planted_sleep() noexcept {
+    ::usleep(1000);
+}
+'''
+expect = '{source}:\d+: ::usleep is banned here: it sleeps \[S-31\]'
+
+[[violation]]
+check = "realtime"
+with_previous = true
+what = "exception"
+append = "{source}"
+code = '''
+void planted_exception(const bool failed) {
+    if (failed) {
+        throw 1;
+    }
+}
+'''
+expect = '{source}:\d+: throw is banned here: it throws \[L-01\]'
+
+[[violation]]
+check = "realtime"
+with_previous = true
+what = "banned type of the standard library"
+append = "{source}"
+code = '''
+#include <functional>
+int planted_callback(const std::function<int()>& callback) {
+    return callback();
+}
+'''
+expect = '{source}:\d+: std::function is banned here: it has no bounded time \[API-01\]'
+
+[[violation]]
+check = "realtime"
+what = "allocation"  # in a copy of its own: Clang stops at the throw above
+append = "{source}"
+code = '''
+int* planted_allocation() noexcept [[clang::nonblocking]] {
+    return ::new int{1};
+}
+'''
+expect = '{source}:\d+: .*must not allocate.*-Wfunction-effects'
+
+[[violation]]
+check = "stack"
+what = "one large frame"
+append = "{source}"
+code = '''
+void planted_fill(void* buffer) noexcept;
+void planted_large() noexcept {
+    char buffer[5000];
+    planted_fill(buffer);
+}
+'''
+expect = '{source}:\d+: stack .*50\d\d.*(-Wstack-usage=|-Wframe-larger-than)'
+
+[[violation]]
+check = "stack"
+with_previous = true
+what = "alloca"
+append = "{source}"
+code = '''
+void planted_alloca(const unsigned n) noexcept {
+    planted_fill(__builtin_alloca(n));
+}
+'''
+expect = '{source}:\d+: .*-Walloca'
+
+[[violation]]
+check = "stack"
+with_previous = true
+what = "array with a variable length"
+append = "{source}"
+code = '''
+void planted_array(const unsigned n) noexcept {
+    char buffer[n];
+    planted_fill(buffer);
+}
+'''
+expect = '{source}:\d+: .*-Wvla'
+
+[[violation]]
+check = "control_flow"
+what = "recursion in one file"
+append = "{source}"
+code = '''
+int planted_recursion(const int n) noexcept {
+    return (n > 0) ? (planted_recursion(n - 1) + n) : 0;
+}
+'''
+expect = '{source}:\d+: .*misc-no-recursion'
+
+[[violation]]
+check = "control_flow"
+with_previous = true
+what = "goto"
+append = "{source}"
+code = '''
+int planted_goto(int n) noexcept {
+again:
+    --n;
+    if (n > 0) {
+        goto again;
+    }
+    return n;
+}
+'''
+expect = '{source}:\d+: .*cppcoreguidelines-avoid-goto'
+
+[[violation]]
+check = "control_flow"
+with_previous = true
+what = "setjmp"
+append = "{source}"
+code = '''
+#include <csetjmp>
+std::jmp_buf planted_buffer;
+int planted_jump() noexcept {
+    return setjmp(planted_buffer);
+}
+'''
+expect = '{source}:\d+: .*cert-err52-cpp'
+
+[[violation]]
+check = "atomics"
+what = "atomic without static_assert"
+append = "{source}"
+code = '''
+#include <atomic>
+struct Planted {
+    long a[3];
+};
+std::atomic<Planted> planted;
+Planted planted_read() noexcept {
+    return planted.load();
+}
+'''
+expect = '{source}:\d+: add static_assert\(std::atomic<Planted>::is_always_lock_free\)'
+
+[[violation]]
+check = "atomics"
+what = "atomic that hides from the text search"
+append = "{source}"
+code = '''
+struct Planted {
+    long a[3];
+};
+Planted planted_read(Planted* const planted) noexcept {
+    Planted copy;
+    __atomic_load(planted, &copy, __ATOMIC_ACQUIRE);
+    return copy;
+}
+'''
+expect = '{name}: calls __atomic_load, so an atomic in this file uses a hidden lock'
+
+[[violation]]
+check = "atomics"
+what = "old entry in the baseline whose finding is gone"
+append = "gate/baseline.txt"
+code = '''
+atomics | C-06 | {source} | std::atomic<Planted> planted;
+'''
+expect = 'this entry is fixed or its line has changed, so run \S+/checks/baseline\.py shrink: atomics \| C-06'
+
+[[violation]]
+check = "conversions"
+what = "narrowing conversion"
+append = "{source}"
+code = '''
+short planted_narrowing(const float value) noexcept {
+    return value;
+}
+'''
+expect = '{source}:\d+: .*-Wfloat-conversion'
+
+[[violation]]
+check = "conversions"
+with_previous = true
+what = "signed and unsigned mixed"
+append = "{source}"
+code = '''
+bool planted_signs(const int a, const unsigned b) noexcept {
+    return a < b;
+}
+'''
+expect = '{source}:\d+: .*-Wsign-compare'
+
+[[violation]]
+check = "initialised"
+what = "local variable without a value"
+append = "{source}"
+code = '''
+int planted_local(const bool known) noexcept {
+    int value;
+    if (known) {
+        value = 1;
+    } else {
+        value = 2;
+    }
+    return value;
+}
+'''
+expect = '{source}:\d+: .*cppcoreguidelines-init-variables'
+
+[[violation]]
+check = "initialised"
+with_previous = true
+what = "member that the constructor forgets"
+append = "{source}"
+code = '''
+struct Planted {
+    Planted() noexcept : first{1} {}
+    int first;
+    int second;
+};
+int planted_member() noexcept {
+    return Planted{}.first;
+}
+'''
+expect = '{source}:\d+: .*cppcoreguidelines-pro-type-member-init'
+
+[[violation]]
+check = "results"
+what = "ignored error"
+append = "{source}"
+code = '''
+[[nodiscard]] int planted_error() noexcept;
+void planted_ignored() noexcept {
+    planted_error();
+}
+'''
+expect = '{source}:\d+: .*-Wunused-result'
+
+[[violation]]
+check = "results"
+with_previous = true
+what = "error ignored on purpose, without a comment"
+append = "{source}"
+code = '''
+void planted_silent() noexcept {
+    (void)planted_error();
+}
+'''
+expect = '{source}:\d+: say in a comment why this result is ignored'
+
+[[violation]]
+check = "flags"
+what = "fast-math from the environment"
+environment = { CXXFLAGS = "-ffast-math" }
+expect = '{source}: built with the banned flag -ffast-math'
+
+[[violation]]
+check = "flags"
+with_previous = true
+what = "other optimisation for one function"
+append = "{source}"
+code = '''
+__attribute__((noinline, optimize("O3"))) int planted(const int a) noexcept {
+    return a;
+}
+'''
+expect = '{source}:\d+: gives one function other flags'
+
+[[violation]]
+check = "flags"
+with_previous = true
+what = "library hardening switched off inside a file"
+append = "{source}"
+code = '''
+#undef _GLIBCXX_ASSERTIONS
+'''
+expect = '{source}:\d+: changes the library hardening inside the file'

@@ -1,0 +1,8 @@
+# Planted faults that no test can notice, because they change nothing. check_mutation.py prints an unnoticed fault in
+# this form. Write a test first; an entry needs a good reason.
+
+[[accepted]]
+file = "src/rt/pi_controller.hpp"
+line = '''bool ready_{false};'''
+fault = '''bool ready_{true};'''
+reason = "the constructor calls reset(), which sets it to false"

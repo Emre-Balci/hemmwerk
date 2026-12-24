@@ -1,0 +1,102 @@
+# Shared settings of the merge gate. The file gate/gate.toml of a project is read after this one: it sets what the
+# project must decide, and may replace what is here. A table is merged with the one here, any other value replaced.
+#
+# In the names of files, * stands for a part of one name and ** for any number of folders.
+
+[code]                                    # product: the project must set it
+exempt = []                               # folders with foreign code that ships: only its code generation is checked
+
+[planted]                                 # source: the project must set it
+
+[builds]                                  # names in CMakePresets.json, normally from cmake/presets.json
+product = "gate-gcc-release"              # the product, exactly as it ships
+analysis = "gate-clang-release"           # the same code built by Clang, for the analyses that only Clang has
+tests = ["gate-gcc-release", "gate-clang-release", "gate-asan", "gate-tsan", "gate-msan", "gate-rtsan"]
+fuzz = "gate-fuzz"
+
+[realtime]                                # entry_points, files: the project must set them
+except = []                               # files among them that run only at start-up
+
+# Names that may not appear in these files, and that no entry point may reach in the call graph. * stands for
+# any letters. The keys are printed with the finding. printf also stands for ::printf and __printf_chk.
+[realtime.banned]
+"M-01, allocates or frees memory" = [
+    "new", "malloc", "calloc", "realloc", "free", "aligned_alloc", "posix_memalign", "strdup",
+    "operator new*", "operator delete*", "std::make_unique", "std::make_shared", "std::shared_ptr",
+    "std::vector", "std::string", "std::deque", "std::list", "std::map", "std::set", "std::unordered_*",
+]
+"C-03, can wait without a bound" = [
+    "std::mutex", "std::timed_mutex", "std::recursive_mutex", "std::shared_mutex", "std::lock_guard",
+    "std::unique_lock", "std::scoped_lock", "std::condition_variable*", "std::counting_semaphore",
+    "std::binary_semaphore", "std::latch", "std::barrier", "std::future", "std::promise", "std::async",
+    "pthread_mutex_*", "pthread_cond_*", "pthread_rwlock_*", "pthread_join", "sem_wait", "sem_timedwait",
+]
+"S-31, sleeps" = [
+    "sleep", "usleep", "nanosleep", "clock_nanosleep", "std::this_thread::sleep_*", "std::this_thread::yield",
+    "sched_yield",
+]
+"L-01, throws" = ["throw", "std::__throw_*", "__cxa_throw", "__cxa_rethrow"]
+"API-01, has no bounded time" = [
+    "std::function", "std::any", "co_await", "co_yield", "co_return", "std::stable_sort",
+    "std::stable_partition", "std::inplace_merge", "std::execution", "std::rand", "rand", "std::random_device",
+    "std::mt19937*", "std::uniform_*", "std::normal_distribution",
+]
+"LP-01, does input or output" = [
+    "printf", "fprintf", "puts", "fputs", "fopen", "fread", "fwrite", "fflush", "std::printf", "std::fprintf",
+    "std::puts", "std::fputs", "std::fopen", "std::cout", "std::cerr", "std::ifstream", "std::ofstream",
+]
+
+[stack]                                   # thread: the project must set it
+
+# Functions that start a thread, and which argument is the thread function. Each one must be listed in [[stack.thread]].
+[stack.create]
+pthread_create = 3
+
+# Stack of library functions, in bytes. The compiler does not know it, so measure it on your target. A call to a
+# function that is not listed fails the check.
+[stack.library]
+"std::__glibcxx_assert_fail" = 0          # ends the program: the fault handler needs a stack of its own
+__stack_chk_fail = 0                      # the same
+
+# Calls through a pointer or a virtual function: caller = [every function that it can reach].
+[stack.indirect]
+
+[control_flow]
+# clang-tidy 22 renames cert-err52-cpp to modernize-avoid-setjmp-longjmp.
+checks = ["misc-no-recursion", "cppcoreguidelines-avoid-goto", "cert-err52-cpp"]
+
+[config]                                  # files, loader: the project must set them
+
+[fuzz]                                    # target: the project must set it
+seconds = 900                             # for each parser that a merge touches
+program = "fuzz/fuzz_{name}"              # in the build folder
+
+[mutation]                                # files: the project must set it
+build = "gate-gcc-release"
+program = "tests/test_{test}"             # in the build folder
+most = 300                                # with more possible faults than this, the script takes a spread of them
+
+[simulation]                              # command: the project must set it
+
+[hil]
+# The command that runs the tests on the bench. The nightly job stays off until the repository variable
+# HIL_BENCH is "true".
+command = []
+
+[misra]
+# The command of your MISRA checker. It must print one finding per line: path:line: text [rule]. While it is empty,
+# the gate says in every run that no MISRA checker has run.
+command = []
+
+[pipeline]
+files = [".github/workflows/*.yml"]      # every check must be called in one of them
+
+[merge_gate]
+workflow = "merge-gate.yml"               # of the project
+last_job = "gate / Merge gate"            # job of the project / job of the shared workflow; starts again after a night
+
+[nightly]
+workflow = "nightly.yml"                  # of the project
+branch = "main"
+max_age_hours = 72                        # an older result blocks merges like a failed one
+repair_label = "repairs-nightly"          # a pull request with this label may merge although the last run failed
