@@ -17,6 +17,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import tomllib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -422,8 +423,8 @@ def _sanitizer_ignorelists() -> Path:
     texts = list(lists.values())
     folder = BUILD_ROOT / f"sanitizer_ignore_{hashlib.sha256(''.join(texts).encode()).hexdigest()[:8]}"
     folder.mkdir(parents=True, exist_ok=True)
-    for number, text in enumerate(texts):  # several scripts may do this at once
-        own = folder / f"{number}.{os.getpid()}"
+    for number, text in enumerate(texts):  # several scripts, and threads of one, may do this at once
+        own = folder / f"{number}.{os.getpid()}.{threading.get_ident()}"
         own.write_text(text, encoding="utf-8")
         own.replace(folder / f"{number}.txt")
     return folder
