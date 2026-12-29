@@ -76,6 +76,7 @@ It works the door on Ubuntu 26.04 (WSL is fine), for x86-64 Linux targets.
 ## Look behind the door
 
 - **[The full guide](docs/GUIDE.md)**: setup, every setting, updates, GitHub, limits
+- **[The coding rules](docs/CODING_RULES.md)**: real-time C++ rules for control software, each with a priority and a reason
 - **[The smallest project](selftest/minimal)** and **[one that uses everything](selftest/project)**
 - **[taktwerk](https://github.com/Emre-Balci/taktwerk)**: the sibling. It keeps the beat, hemmwerk decides who gets in
 
