@@ -15,6 +15,10 @@ on:
         description: Folder of the project, if it is only a part of the repository
         type: string
         default: .
+      submodules:
+        description: "\"recursive\" also fetches the submodules inside submodules, for a project whose build needs them"
+        type: string
+        default: "true"
 
 permissions:
   contents: read
@@ -33,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
+          submodules: ${{ inputs.submodules }}
           fetch-depth: 0 # the scripts compare with GATE_BASE
           persist-credentials: false
       - name: Install the frozen tools
@@ -79,7 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - run: bash "$GATE/checks/install_tools.sh"
       - run: python3 "$GATE/checks/check_tests.py"
@@ -92,7 +96,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
+          submodules: ${{ inputs.submodules }}
           fetch-depth: 0
           persist-credentials: false
       - run: bash "$GATE/checks/install_tools.sh"
@@ -117,7 +121,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
+          submodules: ${{ inputs.submodules }}
           fetch-depth: 0
           persist-credentials: false
       - run: bash "$GATE/checks/install_tools.sh"
@@ -130,7 +134,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
+          submodules: ${{ inputs.submodules }}
           fetch-depth: 0
           persist-credentials: false
       - run: bash "$GATE/checks/install_tools.sh"
@@ -159,7 +163,7 @@ jobs:
           done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
+          submodules: ${{ inputs.submodules }}
           persist-credentials: false
       - name: The last nightly run has passed
         run: python3 "$GATE/checks/check_last_nightly.py"

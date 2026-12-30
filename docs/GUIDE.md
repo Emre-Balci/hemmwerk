@@ -111,6 +111,9 @@ If the project is only a part of its repository, move `.github/` to the top of t
 `[pipeline] files = ["../.github/workflows/*.yml"]`. A change of the workflows alone then does not repeat the planted
 violations until the next night.
 
+The workflows fetch the submodules of the project, but not those inside them. If the build needs one of those too, add
+`submodules: recursive` below `gate: hemmwerk` in `merge-gate.yml` and `nightly.yml`.
+
 ## Update it
 
 Change the submodule and the commit in the three workflows together. The gate fails if they differ, because the workflow of
